@@ -1,0 +1,38 @@
+# install.sh turns this into data/ssh/sshd_config. Edit the template, not the copy.
+#
+# This server does one thing: it carries the chat page to people whose key is in
+# authorized_keys. It is separate from the Mac's own Remote Login.
+
+Port @SSH_PORT@
+HostKey "@DIR@/data/ssh/host_key"
+AuthorizedKeysFile "@DIR@/data/ssh/authorized_keys"
+PidFile none
+
+# Keys only.
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+AllowUsers @USER@
+LoginGraceTime 30
+
+# No terminal, no commands and no file transfer. MaxSessions 0 refuses them all;
+# the lines after it repeat the rule in case one is ever changed.
+MaxSessions 0
+PermitTTY no
+PermitUserRC no
+ForceCommand /usr/bin/false
+
+# One tunnel, to the chat page only.
+AllowTcpForwarding local
+PermitOpen 127.0.0.1:@PORT@
+PermitListen none
+AllowStreamLocalForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+GatewayPorts no
+
+# Notice within two minutes when someone's connection has died.
+ClientAliveInterval 30
+ClientAliveCountMax 4

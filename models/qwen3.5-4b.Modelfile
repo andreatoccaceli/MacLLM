@@ -1,0 +1,12 @@
+# title: Qwen3.5 4B, 4-bit (tested on a Mac mini M1 with 8 GB)
+# name: qwen3.5-4b-local
+# size_gb: 2.74
+# url: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
+FROM ./Qwen3.5-4B-Q4_K_M.gguf
+RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.7
+PARAMETER top_p 0.8
+PARAMETER top_k 20
+PARAMETER presence_penalty 1.5
