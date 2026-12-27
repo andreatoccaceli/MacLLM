@@ -1,4 +1,4 @@
-# local-chat
+# MacLLM
 
 A private chatbot that runs on your Mac. The model runs in [Ollama](https://ollama.com), the chat opens in your browser, and people you approve can use it from their own computers with an SSH key. Nothing you write is sent to an outside service.
 
