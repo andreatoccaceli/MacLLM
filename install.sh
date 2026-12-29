@@ -43,13 +43,14 @@ forget_service() {
 # If the installer stops half way, bring back what was running before.
 restart_old() {
     local label
-    for label in "$SERVER_LABEL" "$SSH_LABEL"; do
+    for label in "$SERVER_LABEL" "$SSH_LABEL" "$UPKEEP_LABEL"; do
         if [ -f "$AGENTS/$label.plist" ]; then start_service "$label"; fi
     done
 }
 
 write_agent() {
-    # $1 label, $2 log file, $3 folder to run in, then the command
+    # $1 label, $2 log file, $3 folder to run in, then the command.
+    # With EVERY set, it runs once every so many seconds instead of all the time.
     local label="$1" log="$2" folder="$3" word
     shift 3
     {
@@ -67,7 +68,13 @@ XML
     </array>
     <key>WorkingDirectory</key><string>$folder</string>
     <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
+XML
+        if [ -n "${EVERY:-}" ]; then
+            printf '    <key>StartInterval</key><integer>%s</integer>\n' "$EVERY"
+        else
+            printf '    <key>KeepAlive</key><true/>\n'
+        fi
+        cat <<XML
     <key>StandardOutPath</key><string>$log</string>
     <key>StandardErrorPath</key><string>$log</string>
 </dict>
@@ -96,6 +103,7 @@ SSH_PORT="$(setting SSH_PORT)"
 trap restart_old EXIT
 stop_service "$SERVER_LABEL"
 stop_service "$SSH_LABEL"
+stop_service "$UPKEEP_LABEL"
 close_tunnels
 for port in "$PORT" "$SSH_PORT"; do
     if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -152,11 +160,13 @@ trap - EXIT
 write_agent "$SERVER_LABEL" "$DIR/data/logs/server.log" "$DIR/backend" /usr/bin/caffeinate -i "$PYTHON" -m app
 start_service "$SERVER_LABEL" || fail "macOS did not start the chat server."
 if [ -n "$SSH_READY" ]; then
-    write_agent "$SSH_LABEL" "$DIR/data/logs/ssh.log" "$DIR" /usr/sbin/sshd -D -e -f "$SSH_DIR/sshd_config"
+    write_agent "$SSH_LABEL" "$DIR/data/logs/ssh.log" "$DIR" /usr/sbin/sshd -D -E "$DIR/data/logs/ssh.log" -f "$SSH_DIR/sshd_config"
     start_service "$SSH_LABEL" || SSH_READY=""
 else
     forget_service "$SSH_LABEL"
 fi
+EVERY=300 write_agent "$UPKEEP_LABEL" "$DIR/data/logs/upkeep.log" "$DIR" /bin/bash "$DIR/ssh/upkeep.sh"
+start_service "$UPKEEP_LABEL" || say "  macOS did not start the regular upkeep, so logs and the internet address will not be kept up to date."
 say "  The servers start again by themselves when you log in to this Mac."
 
 step "7 of 7  Testing"
@@ -184,6 +194,7 @@ say ""
 say "Done. The chat is at http://localhost:$PORT"
 if [ -n "$SSH_READY" ]; then
     say "To let someone in: ./people.sh add <name> \"<their public key>\""
+    [ -n "$(setting SSH_ADDRESS)" ] || say "To make it reachable from other networks: ./internet.sh"
 else
     say "Access from other computers does NOT work yet. The reason is above, or at the end of data/logs/ssh.log."
 fi

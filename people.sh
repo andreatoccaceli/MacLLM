@@ -6,6 +6,7 @@ set -u
 usage() {
     say "Usage:"
     say "  ./people.sh add <name> \"<public key>\"   let someone in (a .pub file also works)"
+    say "  ./people.sh invite <name>                print the message for them again"
     say "  ./people.sh list                         show who has access"
     say "  ./people.sh remove <name>                take access away"
     exit 1
@@ -48,7 +49,9 @@ Send this to $1:
 ------------------------------------------------------------
 TEXT
     if [ -z "$(setting SSH_ADDRESS)" ]; then
-        say "This address works on your home network. For access from outside, see README.md."
+        say "This works on the same network as this Mac. For access from anywhere, run ./internet.sh first."
+    else
+        say "If it does not connect on the same network as this Mac, use $(home_address) in place of $(mac_address)."
     fi
 }
 
@@ -96,11 +99,18 @@ remove() {
     say "$name can no longer connect. Open tunnels were closed, so other people need to run their command again."
 }
 
+invite() {
+    check_name "$1"
+    has_name "$1" || fail "There is no one called $1. See ./people.sh list"
+    invitation "$1"
+}
+
 [ -f "$KEYS" ] && [ -f "$SSH_DIR/host_key.pub" ] || fail "Run ./install.sh first."
 
 case "${1:-}" in
     add)    [ $# -eq 3 ] || usage; add "$2" "$3" ;;
     remove) [ $# -eq 2 ] || usage; remove "$2" ;;
+    invite) [ $# -eq 2 ] || usage; invite "$2" ;;
     list)   if [ -s "$KEYS" ]; then list_keys; else say "No one has access yet, except on this Mac."; fi ;;
     *)      usage ;;
 esac

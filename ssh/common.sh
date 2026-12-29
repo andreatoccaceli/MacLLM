@@ -7,6 +7,7 @@ SSH_DIR="$DIR/data/ssh"
 KEYS="$SSH_DIR/authorized_keys"
 SERVER_LABEL="local-chat.server"
 SSH_LABEL="local-chat.ssh"
+UPKEEP_LABEL="local-chat.upkeep"
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -24,14 +25,28 @@ setting() {
     done
 }
 
+# Change one setting in .env.
+save_setting() {
+    (umask 077; { grep -v "^$1=" "$DIR/.env"; printf '%s=%s\n' "$1" "$2"; } > "$DIR/.env.new") &&
+        mv "$DIR/.env.new" "$DIR/.env"
+}
+
+home_address() {
+    printf '%s.local' "$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+}
+
 mac_address() {
     local address
     address="$(setting SSH_ADDRESS)"
-    if [ -n "$address" ]; then
-        printf '%s' "$address"
-    else
-        printf '%s.local' "$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
-    fi
+    printf '%s' "${address:-$(home_address)}"
+}
+
+# Tell DuckDNS where this Mac is now: $1 is the name, $2 the token. DuckDNS
+# answers with OK or KO, the address, and UPDATED or NOCHANGE.
+# The token goes through standard input so that it never shows in "ps".
+update_duckdns() {
+    printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip=&verbose=true"\n' "${1%.duckdns.org}" "$2" |
+        curl -4 -fsS -m 30 --config - 2>&1
 }
 
 # Close every open tunnel. The SSH server itself keeps running.

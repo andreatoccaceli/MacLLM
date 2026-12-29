@@ -14,7 +14,13 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM no
 AllowUsers @USER@
-LoginGraceTime 30
+
+# This port can be open to the internet, where programs try every address all
+# day. These limits stop them from using up the server. OpenSSH 9.8 and newer
+# also blocks an address for a while after repeated failures.
+LoginGraceTime 20
+MaxStartups 10:30:30
+PerSourceMaxStartups 3
 
 # No terminal, no commands and no file transfer. MaxSessions 0 refuses them all;
 # the lines after it repeat the rule in case one is ever changed.

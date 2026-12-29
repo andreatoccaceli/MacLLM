@@ -68,7 +68,7 @@ cd local-chat
 | 3. Model | Asks which model to use (section 4), downloads it if needed and measures its speed | Keeps the previous model |
 | 4. Database | Creates `data/chat.db` and its tables | An existing database is kept |
 | 5. SSH server | Creates its identity key, an empty list of allowed keys and its configuration, then checks them with `sshd -t` | Stops. The chat still works on the Mac |
-| 6. Start | Registers both servers with macOS so that they start when you log in and restart if they stop | Prints the log |
+| 6. Start | Registers both servers with macOS so that they start when you log in and restart if they stop, and a small upkeep script that runs every five minutes | Prints the log |
 | 7. Test | Opens the chat directly and through SSH with a temporary key, and checks that this key cannot run commands and that an unknown key is refused | Names the part that failed. An unsafe SSH server is switched off |
 
 Running `./install.sh` again is safe. It is also how you change model or update. `./uninstall.sh` stops and removes both servers, and asks before deleting any chats.
@@ -158,7 +158,15 @@ The cost is that it runs under your own Mac user, so the restrictions above are 
 ### Reaching the Mac
 
 - **At home:** the address is the Mac's local name, such as `Mac-mini-di-Giuseppe.local`. Nothing else is needed.
-- **From outside:** your router must forward port 2222 to the Mac. Some internet providers share one address among customers, which makes this impossible. The home address can also change from time to time.
+- **From other networks:** the router forwards TCP port 2222 to the Mac, and a free DuckDNS name leads to your home. `./internet.sh` sets the name, and the Mac tells DuckDNS its address every five minutes, because it can change.
+- **When it cannot work:** some internet providers share one address among customers, so no port can be opened. The fallback is a relay that the Mac connects out to. It is not built.
+
+### With the port open to the internet
+
+- **Guessing:** there is no password to guess. OpenSSH 9.8 and newer also blocks an address for a while after repeated failures.
+- **Floods:** at most 3 unfinished logins from one address, and new ones are refused at random from 10 in total. A login must finish within 20 seconds.
+- **Logs:** a log that passes 5 MB is cut to its last 1 MB.
+- **Flaws in SSH itself:** only macOS updates fix these, so the Mac must stay up to date.
 
 ### Shared use
 
@@ -241,6 +249,7 @@ local-chat/
 ├── install.sh               the all-in-one installer, also used to update
 ├── uninstall.sh
 ├── people.sh                add, list and remove keys
+├── internet.sh              the name for people on other networks
 ├── .env.example             every setting, explained
 ├── backend/
 │   ├── pyproject.toml       packages, with uv.lock beside it
@@ -262,6 +271,7 @@ local-chat/
 │   └── vendor/              stored libraries
 ├── ssh/
 │   ├── sshd_config.template
+│   ├── upkeep.sh            refreshes the name and trims the logs
 │   ├── check.sh             tries the SSH server with a temporary key
 │   └── common.sh            shared by the scripts
 ├── models/
@@ -288,7 +298,8 @@ All in `.env`, written by the installer.
 | `SYSTEM_PROMPT` | short and neutral | Instructions for every new chat |
 | `PORT` | 8000 | Chat page |
 | `SSH_PORT` | 2222 | SSH server |
-| `SSH_ADDRESS` | empty | Address for people outside your home |
+| `SSH_ADDRESS` | empty | Address for people on other networks, set by `./internet.sh` |
+| `DUCKDNS_TOKEN` | empty | Lets the Mac update that address. Keep it private |
 
 The server sends the context length and loading time with each request, so Ollama's own settings stay untouched.
 
@@ -304,9 +315,10 @@ The server sends the context length and loading time with each request, so Ollam
 | Installer, chat page and SSH server on the Mac | Every installer test passed on macOS 15.3.1. An approved key opened only the chat and an unknown key was refused |
 | Connecting from another computer | Not tested yet |
 | Reading a long prompt | Not timed on the Mac |
-| Access from outside your home | Not tested. Depends on your router and provider |
+| Name refresh, log trimming and limits for the open port | Tested on Linux with a stand-in for DuckDNS |
+| Access from other networks | Not tested. Depends on your router and provider |
 
 ## 12. What is left
 
-1. **First connection from another computer:** add a key and open the chat from the ThinkPad.
+1. **First connection from another computer:** add a key and open the chat from the ThinkPad, on another network.
 2. **After a restart:** log in and check that the chat comes back.
