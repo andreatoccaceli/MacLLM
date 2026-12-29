@@ -33,7 +33,8 @@ class Ollama:
             "keep_alive": keep_alive, "options": {"num_ctx": context_length},
         })
 
-    async def chat(self, model, messages, *, thinking, context_length, max_tokens, keep_alive):
+    async def chat(self, model, messages, *, thinking, context_length, max_tokens, keep_alive,
+                   tools=None):
         body = {
             "model": model,
             "messages": messages,
@@ -43,6 +44,8 @@ class Ollama:
         }
         if thinking is not None:
             body["think"] = thinking
+        if tools:
+            body["tools"] = tools
         async for part in self._stream("/api/chat", body):
             yield part
 
@@ -94,3 +97,7 @@ def can_think(show: dict, override: str = "auto") -> bool:
     if values is not None:
         return any(value is not False for value in values)
     return "thinking" in (show.get("capabilities") or [])
+
+
+def can_use_tools(show: dict) -> bool:
+    return "tools" in (show.get("capabilities") or [])

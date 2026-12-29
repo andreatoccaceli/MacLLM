@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS messages (
                     CHECK (status IN ('complete', 'stopped', 'cut_off', 'failed')),
     tokens          INTEGER,
     seconds         REAL,
+    steps           TEXT NOT NULL DEFAULT '[]',  -- searches and pages behind an answer, as JSON
     created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation_id, id);

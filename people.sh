@@ -8,7 +8,7 @@ usage() {
     say "  ./people.sh add <name> \"<public key>\"   let someone in (a .pub file also works)"
     say "  ./people.sh invite <name>                print the message for them again"
     say "  ./people.sh list                         show who has access"
-    say "  ./people.sh remove <name>                take access away"
+    say "  ./people.sh remove <name>                take access away (a SHA256 code from the list also works)"
     exit 1
 }
 
@@ -18,12 +18,24 @@ check_name() {
     esac
 }
 
-# Print "<name> <fingerprint>" for every key.
+# Print "<name> <fingerprint> <line number>" for every key, including lines added
+# by hand: with options in front, without a name, or without an end of line.
+# ssh-keygen reads each line, because it knows the same format as the server.
 list_keys() {
-    local type key name
-    while read -r type key name; do
-        [ -n "$key" ] || continue
-        printf '%s %s\n' "$name" "$(printf '%s %s\n' "$type" "$key" | ssh-keygen -lf - | cut -d' ' -f2)"
+    local line found name number=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        number=$((number + 1))
+        case "$(printf '%s' "$line" | tr -d '[:space:]')" in ""|"#"*) continue ;; esac
+        if found="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null)"; then
+            # It prints: <bits> <fingerprint> <name> (<type>)
+            found="${found#* }"
+            name="${found#* }"
+            name="${name% (*}"
+            if [ "$name" = "no comment" ]; then name="unnamed"; fi
+            printf '%s %s %s\n' "${name%% *}" "${found%% *}" "$number"
+        else
+            printf 'unreadable line-%s %s\n' "$number" "$number"
+        fi
     done < "$KEYS"
 }
 
@@ -82,16 +94,21 @@ add() {
     owner="$(list_keys | grep -F -- " $(printf '%s' "$found" | cut -d' ' -f2)" | cut -d' ' -f1)"
     [ -z "$owner" ] || fail "This key is already in use by $owner."
 
-    printf '%s %s %s\n' "$type" "$key" "$name" >> "$KEYS" || fail "The list of keys could not be changed."
+    append_key "$type $key $name" || fail "The list of keys could not be changed."
     say "$name can connect now."
     invitation "$name"
 }
 
 remove() {
-    local name="$1"
-    check_name "$name"
-    has_name "$name" || fail "There is no one called $name. See ./people.sh list"
-    if ! (umask 077; awk -v name="$name" 'tolower($3) != tolower(name)' "$KEYS" > "$KEYS.new") ||
+    local name="$1" lines
+    case "$name" in
+        SHA256:*) lines="$(list_keys | awk -v code="$name" '$2 == code { print $3 }')" ;;
+        *) check_name "$name"
+           lines="$(list_keys | awk -v name="$name" 'tolower($1) == tolower(name) { print $3 }')" ;;
+    esac
+    [ -n "$lines" ] || fail "There is no one called $name. See ./people.sh list"
+    if ! (umask 077; awk -v lines="$(printf '%s' "$lines" | tr '\n' ' ')" \
+            'BEGIN { split(lines, n, " "); for (i in n) gone[n[i]] = 1 } !(NR in gone)' "$KEYS" > "$KEYS.new") ||
        ! mv "$KEYS.new" "$KEYS"; then
         fail "The list of keys could not be changed."
     fi
@@ -111,6 +128,6 @@ case "${1:-}" in
     add)    [ $# -eq 3 ] || usage; add "$2" "$3" ;;
     remove) [ $# -eq 2 ] || usage; remove "$2" ;;
     invite) [ $# -eq 2 ] || usage; invite "$2" ;;
-    list)   if [ -s "$KEYS" ]; then list_keys; else say "No one has access yet, except on this Mac."; fi ;;
+    list)   if [ -s "$KEYS" ]; then list_keys | cut -d' ' -f1,2; else say "No one has access yet, except on this Mac."; fi ;;
     *)      usage ;;
 esac

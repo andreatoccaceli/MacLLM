@@ -62,6 +62,22 @@ close_tunnels() {
     return 0
 }
 
+# Add one line to the list of keys. A list edited by hand may not end its last
+# line, and the new key would then be glued to the old one.
+append_key() {
+    if [ -s "$KEYS" ] && [ -n "$(tail -c 1 "$KEYS")" ]; then printf '\n' >> "$KEYS" || return 1; fi
+    printf '%s\n' "$1" >> "$KEYS"
+}
+
+# Remove the keys that check.sh makes for its test. It does this itself when it
+# ends, but not if it is killed or the Mac loses power.
+forget_test_keys() {
+    if [ -f "$KEYS" ] && grep -Eq ' installer-check-[0-9]+$' "$KEYS"; then
+        (umask 077; awk '!/ installer-check-[0-9]+$/' "$KEYS" > "$KEYS.new") && mv "$KEYS.new" "$KEYS" || return 1
+    fi
+    rm -rf "${SSH_DIR:?}"/check.??????
+}
+
 # The SSH server ignores the list of keys if another account could change a
 # folder above it. Unpacking the project can leave its folder that way.
 protect_folders() {

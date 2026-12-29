@@ -1,6 +1,6 @@
 # local-chat: design specification
 
-Version 1, 27 December 2026. Status: built and running on the Mac.
+Version 2, 29 December 2026. Status: version 1 runs on the Mac. Web search is new and not yet tested there.
 
 local-chat turns a Mac into a private chatbot. One installer sets up an SSH server, a web server, a database and the chat page around a model that runs in Ollama. People you approve connect with their own SSH key and use the chat in their browser.
 
@@ -15,13 +15,15 @@ local-chat turns a Mac into a private chatbot. One installer sets up an SSH serv
 - Access by SSH key only, with one key per person, added by you
 - One chat history shared by everyone who connects
 - Streaming answers, visible thinking, Stop, and saved conversations
+- Web search, switched on per chat, through an MCP server on the Mac
 
 **Left out on purpose**
 
 - User accounts and a login page
 - Public web access and a domain name
 - Several answers at the same time: the Mac has one GPU, so prompts wait in line
-- Images and file uploads
+- Images and file uploads, which are planned next
+- Adding other MCP servers from the page
 
 **Reference machine:** Mac mini M1, 8 GB, macOS 15, with Qwen3.5 4B (Q4_K_M). It measured 17.1 tokens per second and 3.1 GB of memory, with an 8,192-token context.
 
@@ -69,7 +71,7 @@ cd local-chat
 | 4. Database | Creates `data/chat.db` and its tables | An existing database is kept |
 | 5. SSH server | Creates its identity key, an empty list of allowed keys and its configuration, then checks them with `sshd -t` | Stops. The chat still works on the Mac |
 | 6. Start | Registers both servers with macOS so that they start when you log in and restart if they stop, and a small upkeep script that runs every five minutes | Prints the log |
-| 7. Test | Opens the chat directly and through SSH with a temporary key, and checks that this key cannot run commands and that an unknown key is refused | Names the part that failed. An unsafe SSH server is switched off |
+| 7. Test | Opens the chat directly and through SSH with a temporary key, and checks that this key cannot run commands and that an unknown key is refused. The temporary key works only from the Mac itself, and the next run removes it if a test was cut short | Names the part that failed. An unsafe SSH server is switched off |
 
 Running `./install.sh` again is safe. It is also how you change model or update. `./uninstall.sh` stops and removes both servers, and asks before deleting any chats.
 
@@ -105,7 +107,7 @@ ssh -N -p 2222 -L 8000:127.0.0.1:8000 giuseppe@<mac-address>
 | Command | Effect |
 | --- | --- |
 | `./people.sh add <name> "<public key>"` | Lets a person or device in at once, with no restart |
-| `./people.sh list` | Shows who has access |
+| `./people.sh list` | Shows every key the server accepts, including any added to the file by hand |
 | `./people.sh remove <name>` | Removes the key and closes all open tunnels. Everyone else reconnects |
 
 The script refuses a private key pasted by mistake, a key that is already listed, and RSA keys under 3072 bits. RSA works, but Ed25519 is shorter and is what the instructions recommend.
@@ -198,6 +200,24 @@ FastAPI, one Python process, listening on `127.0.0.1:8000`.
 - **Long chats are trimmed rarely and in large blocks.** About 60% of the context holds the conversation, and the rest is kept for the answer. Old thinking is not sent back to the model.
 - **Other websites are refused.** The app has no login, so it rejects any request that does not come from its own page. Without this, a web page open in the same browser could send requests to the chat.
 
+### Web search
+
+The backend is an MCP client. It starts `duckduckgo-mcp-server` on the first search and stops it after 10 idle minutes. The model sees two tools, `search` and `read_page`, with short descriptions of our own.
+
+1. With the switch on, the model may ask for a search. The backend runs it and returns 5 numbered results.
+2. It may open a page. The backend returns the start of the page and the parts that match the question.
+3. It answers and cites sources as `[1]`. The page turns the numbers into links, using the addresses the backend saved.
+
+Everything found may use 30% of the context, and an answer has at most 3 calls. Later messages in the chat do not include it again.
+
+| Risk | Protection |
+| --- | --- |
+| A page tells the model to send the chat to a website | `read_page` opens only a search result or an address the user wrote. The model cannot build its own |
+| A page tells the model to search for private details | Not prevented: search words are the model's own. The page shows each search, and Stop ends it |
+| The search server misbehaves | On macOS it runs in a sandbox: it cannot read the home folder, write files or connect to programs on the Mac. The installer tries to break the sandbox and switches search off if that succeeds |
+| A page address leads into the home network | The search server refuses private addresses |
+| An update brings harmful code | Its version and all packages are fixed in `uv.lock` |
+
 ## 7. The database
 
 One SQLite file, `data/chat.db`, readable only by your Mac user.
@@ -223,8 +243,11 @@ One SQLite file, `data/chat.db`, readable only by your Mac user.
 | `thinking` | The model's reasoning, kept apart from the answer |
 | `model` | The model that answered |
 | `status` | `complete`, `stopped`, `cut_off` or `failed` |
+| `steps` | The searches and pages behind an answer, as JSON |
 | `tokens`, `seconds` | Used to show the speed of each answer |
 | `created_at` | Time, in UTC |
+
+When a new version changes the database, the old file is first copied to `data/chat.db.before-version-1`. It still contains chats deleted later, so remove it once the update works.
 
 The list of approved keys is not in the database. It is a standard SSH key file, `data/ssh/authorized_keys`, which the SSH server reads directly.
 
@@ -234,7 +257,8 @@ Plain HTML, CSS and JavaScript, with no build step and no Node.js. The few libra
 
 - **Left:** the shared list of chats, with new, rename and delete
 - **Centre:** the conversation, with formatted text, code with a copy button, and formulas
-- **Bottom:** the input box, Send or Stop, and the thinking switch
+- **Bottom:** the input box, Send or Stop, and the switches for thinking and web search
+- **Web search:** each search and opened page is listed above the answer
 - **Thinking:** on by default, shown live in a panel that folds away when the answer starts
 - **When something is wrong:** a plain message that says what to do, such as "Open the Ollama app and try again"
 
@@ -249,6 +273,7 @@ local-chat/
 ├── install.sh               the all-in-one installer, also used to update
 ├── uninstall.sh
 ├── people.sh                add, list and remove keys
+├── test-search.sh           asks questions that need the web
 ├── internet.sh              the name for people on other networks
 ├── .env.example             every setting, explained
 ├── backend/
@@ -262,6 +287,8 @@ local-chat/
 │   │   ├── ollama.py        the only file that talks to Ollama
 │   │   ├── database.py      the only file with SQL
 │   │   ├── schema.sql
+│   │   ├── mcp/             client, search server and its sandbox, tools and rules
+│   │   ├── try_search.py    the questions of test-search.sh
 │   │   └── setup.py         model choice and the first test
 │   └── tests/               run against a stand-in for Ollama
 ├── frontend/
@@ -295,6 +322,8 @@ All in `.env`, written by the installer.
 | `KEEP_ALIVE` | -1 | Model always loaded. `30m` frees about 3 GB after 30 idle minutes |
 | `THINKING_DEFAULT` | true | Whether new chats start with thinking on |
 | `THINKING_SUPPORTED` | auto | Overrides what Ollama reports about the model |
+| `WEB_SEARCH` | true | Whether the page offers web search |
+| `SEARCH_REGION` | empty | Preferred country and language, such as `it-it` |
 | `SYSTEM_PROMPT` | short and neutral | Instructions for every new chat |
 | `PORT` | 8000 | Chat page |
 | `SSH_PORT` | 2222 | SSH server |
@@ -309,6 +338,8 @@ The server sends the context length and loading time with each request, so Ollam
 | --- | --- |
 | Model speed and memory | Measured on your Mac |
 | Server, database and chat page | Tested on Linux with a stand-in for Ollama, including two people in the same chat, lost connections and a phone-sized screen |
+| Web search: tool calls, limits, refused addresses, Stop, database upgrade | Tested on Linux with stand-ins for Ollama and the search server. The real search server opened a page |
+| Live DuckDuckGo searches, the macOS sandbox, and how well Qwen3.5 calls the tools | Not tested yet. `./install.sh` and `./test-search.sh` check them on the Mac |
 | Installer, `people.sh` and `uninstall.sh` | Tested on Linux with stand-ins for the macOS commands |
 | SSH restrictions in section 5 | Tested with OpenSSH 9.6 on Linux, without administrator rights: every row of the table behaved as written |
 | Adding a key without a restart, and closing tunnels on removal | Tested in the same way |

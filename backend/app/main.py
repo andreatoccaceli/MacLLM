@@ -16,7 +16,9 @@ from . import context
 from .config import ROOT, load
 from .database import Database
 from .generation import Generator
-from .ollama import Ollama, OllamaError, can_think
+from .mcp.search import search_server
+from .mcp.tools import TOOL_TOKENS, web_tokens
+from .ollama import Ollama, OllamaError, can_think, can_use_tools
 
 log = logging.getLogger("local-chat")
 
@@ -44,10 +46,12 @@ class Rename(BaseModel):
 class Prompt(BaseModel):
     content: str = Field(min_length=1, max_length=400_000)
     thinking: bool = True
+    search: bool = False
 
 
 class Retry(BaseModel):
     thinking: bool = True
+    search: bool = False
 
 
 def make_title(text: str) -> str:
@@ -59,7 +63,8 @@ def create_app(settings=None) -> FastAPI:
     settings = settings or load()
     database = Database(settings.database)
     ollama = Ollama(settings.ollama_url)
-    generator = Generator(settings, database, ollama)
+    web = search_server(settings) if settings.web_search else None
+    generator = Generator(settings, database, ollama, web)
 
     async def warm_up():
         try:
@@ -74,6 +79,8 @@ def create_app(settings=None) -> FastAPI:
         yield
         warming.cancel()
         await generator.stop_all()
+        if web:
+            await web.close()
         await ollama.close()
 
     app = FastAPI(title="Local chat", lifespan=lifespan, docs_url=None, redoc_url=None,
@@ -109,20 +116,30 @@ def create_app(settings=None) -> FastAPI:
         if conversation_id in generator.jobs:
             raise HTTPException(409, "This chat is still being answered.")
 
-    async def thinking_available() -> bool:
-        return can_think(await ollama.show(settings.model), settings.thinking_supported)
+    async def abilities() -> tuple[bool, bool]:
+        """Whether the model can think, and whether it can search the web."""
+        show = await ollama.show(settings.model)
+        return (can_think(show, settings.thinking_supported),
+                web is not None and can_use_tools(show))
 
-    async def answer(conversation: dict, messages: list[dict], want_thinking: bool):
+    async def answer(conversation: dict, messages: list[dict], body: Prompt | Retry):
         """Start the answer. Raises before anything is saved if it cannot start."""
+        thinks, searches = await abilities()
+        if body.search and not searches:
+            raise HTTPException(409, "Web search is not available with this model. Turn it off and try again.")
+        reserve = TOOL_TOKENS + web_tokens(settings.context_length) if body.search else 0
         prompt, start, room = context.build(
             conversation["system_prompt"], messages,
-            conversation["context_start"], settings.context_length,
+            conversation["context_start"], settings.context_length, reserve,
         )
-        thinking = want_thinking if await thinking_available() else None
         refuse_if_answering(conversation["id"])
-        if start != conversation["context_start"]:
+        # A search needs space for one answer only, so what it leaves out is not dropped for good.
+        if start != conversation["context_start"] and not body.search:
             database.set_context_start(conversation["id"], start)
-        return generator.start(conversation["id"], prompt, room, thinking)
+        return generator.start(
+            conversation["id"], prompt, room, body.thinking if thinks else None,
+            messages if body.search else None,
+        )
 
     def stream(job, first=()):
         async def events():
@@ -143,11 +160,11 @@ def create_app(settings=None) -> FastAPI:
     @app.get("/api/status")
     async def status():
         result = {
-            "model": settings.model, "ready": False, "thinking": False,
+            "model": settings.model, "ready": False, "thinking": False, "search": False,
             "thinking_default": settings.thinking_default, "problem": None,
         }
         try:
-            result["thinking"] = await thinking_available()
+            result["thinking"], result["search"] = await abilities()
             result["ready"] = True
         except OllamaError as error:
             result["problem"] = str(error)
@@ -192,7 +209,7 @@ def create_app(settings=None) -> FastAPI:
             raise HTTPException(422, "The message is empty.")
         saved = database.add_message(conversation_id, "user", body.content)
         try:
-            job = await answer(conversation, database.messages(conversation_id), body.thinking)
+            job = await answer(conversation, database.messages(conversation_id), body)
         except BaseException:
             database.delete_message(saved["id"])  # the page keeps the text in the input box
             raise
@@ -206,7 +223,7 @@ def create_app(settings=None) -> FastAPI:
         old = messages.pop() if messages and messages[-1]["role"] == "assistant" else None
         if not messages:
             raise HTTPException(409, "There is no message to answer.")
-        job = await answer(conversation, messages, body.thinking)
+        job = await answer(conversation, messages, body)
         if old:
             database.delete_message(old["id"])
         return stream(job)

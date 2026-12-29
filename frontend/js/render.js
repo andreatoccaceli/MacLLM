@@ -88,8 +88,24 @@ function dressCode(pre, finished) {
   box.append(head, pre);
 }
 
-export function renderMarkdown(target, text, finished = true) {
-  target.innerHTML = DOMPurify.sanitize(marked.parse(text), {
+// Only addresses of ordinary web pages, written so that they cannot break the Markdown around them.
+export function webAddress(text) {
+  try {
+    const url = new URL(text);
+    return /^https?:$/.test(url.protocol) ? url.href.replace(/[<>\s]/g, encodeURIComponent) : null;
+  } catch {
+    return null;
+  }
+}
+
+// sources: the numbered web pages behind the answer. "[1]" in the text becomes a link to the first.
+export function renderMarkdown(target, text, finished = true, sources = []) {
+  const links = sources
+    .map(({ number, url }) => [Number(number), webAddress(url)])
+    .filter(([, url]) => url)
+    .map(([number, url]) => `[${number}]: <${url}>\n`)
+    .join("");
+  target.innerHTML = DOMPurify.sanitize(marked.parse(links ? `${links}\n${text}` : text), {
     USE_PROFILES: { html: true },
     ADD_ATTR: ["data-display"],
     FORBID_TAGS: ["img", "style", "form", "input", "button", "textarea", "select"],
@@ -98,6 +114,7 @@ export function renderMarkdown(target, text, finished = true) {
   for (const link of target.querySelectorAll("a[href]")) {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
+    if (links && /^\d+$/.test(link.textContent)) link.textContent = `[${link.textContent}]`;
   }
   for (const pre of target.querySelectorAll("pre")) dressCode(pre, finished);
   for (const table of target.querySelectorAll("table")) {

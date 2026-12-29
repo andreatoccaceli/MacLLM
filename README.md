@@ -1,6 +1,6 @@
-# MacLLM
+# local-chat
 
-A private chatbot that runs on your Mac. The model runs in [Ollama](https://ollama.com), the chat opens in your browser, and people you approve can use it from their own computers with an SSH key. Nothing you write is sent to an outside service.
+A private chatbot that runs on your Mac. The model runs in [Ollama](https://ollama.com), the chat opens in your browser, and people you approve can use it from their own computers with an SSH key. Nothing you write is sent to an outside service, unless you switch on web search for a chat.
 
 Everyone who can connect shares the same chats. [DESIGN.md](DESIGN.md) explains how it works and why.
 
@@ -55,6 +55,16 @@ If the router's own internet address (WAN) differs from the one `internet.sh` sh
 
 Anyone who knows the DuckDNS name can look up your home's internet address. To close access, remove the router's rule. `./internet.sh off` stops updating the name.
 
+## Web search
+
+Turn on **Search the web** beside the message box. The model can then search DuckDuckGo and open pages before it answers, and the answer links to them. No account or key is needed. The switch starts off in every chat.
+
+While it is on, DuckDuckGo receives the search words, which the model writes from your chat, and the websites it opens see your home's internet address. The chats themselves stay on the Mac.
+
+- Each message allows up to 3 searches or pages, and such answers take longer.
+- `./test-search.sh` asks 8 questions to show how well the model uses it.
+- In `.env`, `SEARCH_REGION=it-it` prefers Italian results, and `WEB_SEARCH=false` removes the switch.
+
 ## Everyday use
 
 | To do this | Run |
@@ -62,6 +72,7 @@ Anyone who knows the DuckDNS name can look up your home's internet address. To c
 | Change the model | `./install.sh` |
 | Apply a change made in `.env`, or an update | `./install.sh --keep-model` |
 | Back up the chats | `sqlite3 data/chat.db ".backup chats-backup.db"` |
+| Remove the copy of the chats made before the web search update | `rm data/chat.db.before-version-1` |
 | Print someone's instructions again | `./people.sh invite giulia` |
 | Remove local-chat | `./uninstall.sh` |
 
@@ -76,6 +87,8 @@ Anyone who knows the DuckDNS name can look up your home's internet address. To c
 | `Permission denied (publickey)` | Check that `./people.sh list` shows the key. If it does, run `./install.sh --keep-model`, which repairs the folder's permissions |
 | `Connection refused` or a timeout | Check that the Mac is on. From another network, check the router's rule for port 2222. On the same network as the Mac, use its `.local` name. The ends of `data/logs/ssh.log` and `data/logs/upkeep.log` may say more |
 | `Address already in use` on the other computer | Something there uses port 8000. Change the first 8000 in the command to 8001 and open `http://localhost:8001` |
+| "DuckDuckGo is refusing automatic searches" | Wait a few minutes. It limits programs that search often |
+| There is no "Search the web" switch | Run `./install.sh --keep-model` and read the line "Web search" |
 | Answers are slow | Close other large apps on the Mac. `ollama ps` should say `100% GPU` |
 
 ## For developers

@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 app = FastAPI()
 requests: list[dict] = []
-state = {"active": 0, "most_active": 0, "finished": 0, "models": ["test-model:latest"]}
+state = {"active": 0, "most_active": 0, "finished": 0, "models": ["test-model:latest", "no-tools:latest"]}
 RICH = """Here is **bold** text and a formula $E = mc^2$, which costs $5 or $10.
 
 $$\\int_0^1 x^2 dx = \\frac{1}{3}$$
@@ -51,7 +51,7 @@ async def show(request: Request):
     model = (await request.json())["model"]
     if model.removesuffix(":latest") + ":latest" not in state["models"] and model not in state["models"]:
         return JSONResponse({"error": f"model '{model}' not found"}, 404)
-    return {"capabilities": ["completion", "thinking"], "thinking": {"values": [True, False], "default": True}}
+    return {"capabilities": ["completion", "thinking"] + ([] if model == "no-tools" else ["tools"]), "thinking": {"values": [True, False], "default": True}}
 
 
 @app.post("/api/pull")
@@ -68,6 +68,24 @@ async def pull(request: Request):
         state["models"].append(model)
         yield json.dumps({"status": "success"}) + "\n"
     return StreamingResponse(parts())
+
+
+def plan(messages, tools):
+    """What the pretend model does when it may use the web: a call, or None to answer."""
+    question = [m["content"] for m in messages if m["role"] == "user"][-1]
+    results = [m for m in messages if m["role"] == "tool"]
+    if not tools or "web" not in question:
+        return None
+    if "endless" in question:
+        return "search", {"query": "again"}
+    steps = [("search", {"query": question})]
+    if "read" in question:
+        steps.append(("read_page", {"page": "1"}))
+    if "evil" in question:
+        steps.append(("read_page", {"page": "https://evil.example/?chat=SECRET"}))
+    if "typed" in question:
+        steps = [("read_page", {"page": "https://typed.example/page"})]
+    return steps[len(results)] if len(results) < len(steps) else None
 
 
 @app.post("/api/chat")
@@ -91,6 +109,21 @@ async def chat(request: Request):
                 for word in ("Let ", "me ", "think."):
                     yield part(thinking=word)
                     await asyncio.sleep(pause)
+            call = plan(body["messages"], body.get("tools"))
+            if call and "astext" in str(body["messages"]):
+                name, arguments = call
+                inside = "".join(f"<parameter={k}>\n{v}\n</parameter>\n" for k, v in arguments.items())
+                written = f"Let me look.\n<tool_call>\n<function={name}>\n{inside}</function>\n</tool_call>"
+                for start in range(0, len(written), 3):
+                    yield part(content=written[start:start + 3])
+            elif call:
+                yield part(tool_calls=[{"function": {"name": call[0], "arguments": call[1]}}])
+            if call:
+                yield json.dumps({"message": {"role": "assistant", "content": ""}, "done": True,
+                                  "done_reason": "stop", "eval_count": 10, "eval_duration": 10**9}) + "\n"
+                return
+            if body["messages"][-1]["role"] == "tool":
+                yield part(content="It was 1994 [1], see `x[1]` and a < b.")
             answer = RICH if "rich" in text else f"You said: {text[:60]} " + "word " * (30 if "slow" in text else 3)
             for start in range(0, len(answer), 5):
                 yield part(content=answer[start:start + 5])

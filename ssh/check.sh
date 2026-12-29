@@ -4,6 +4,7 @@
 set -u
 . "$(dirname "$0")/common.sh"
 
+forget_test_keys || exit 1
 WORK="$(mktemp -d "$SSH_DIR/check.XXXXXX")" || exit 1
 NAME="installer-check-$$"
 SSH_PORT="$(setting SSH_PORT)"
@@ -14,8 +15,7 @@ TUNNEL=""
 
 cleanup() {
     [ -z "$TUNNEL" ] || kill "$TUNNEL" 2>/dev/null
-    awk -v name="$NAME" '$3 != name' "$KEYS" > "$WORK/keys" && cat "$WORK/keys" > "$KEYS"
-    rm -rf "${WORK:?}"
+    forget_test_keys
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -25,7 +25,8 @@ OPTIONS=(-F /dev/null -p "$SSH_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o C
 
 ssh-keygen -q -t ed25519 -N '' -C "$NAME" -f "$WORK/approved"
 ssh-keygen -q -t ed25519 -N '' -C stranger -f "$WORK/stranger"
-cat "$WORK/approved.pub" >> "$KEYS"
+# "from" makes the key useless from any other computer, even if it is left behind.
+append_key "from=\"127.0.0.1\" $(cat "$WORK/approved.pub")" || exit 1
 
 ssh "${OPTIONS[@]}" -i "$WORK/approved" -N -o ExitOnForwardFailure=yes \
     -L "$LOCAL_PORT:127.0.0.1:$PORT" "$WHERE" 2> "$WORK/error" &

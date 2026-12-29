@@ -100,6 +100,7 @@ curl -fs -m 5 -o /dev/null "$(setting OLLAMA_URL)/api/version" ||
 
 PORT="$(setting PORT)"
 SSH_PORT="$(setting SSH_PORT)"
+forget_test_keys || fail "A key left by an earlier test could not be removed from data/ssh/authorized_keys."
 trap restart_old EXIT
 stop_service "$SERVER_LABEL"
 stop_service "$SSH_LABEL"

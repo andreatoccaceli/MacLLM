@@ -1,7 +1,7 @@
 // The page: list of chats, conversation and input box.
 
 import * as api from "./api.js";
-import { copy, renderMarkdown } from "./render.js";
+import { copy, renderMarkdown, webAddress } from "./render.js";
 import { readAnswer } from "./stream.js";
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +9,7 @@ const page = {
   list: $("chat-list"), title: $("chat-title"), messages: $("messages"), welcome: $("welcome"),
   scroller: $("scroller"), toBottom: $("to-bottom"), notice: $("notice"), form: $("composer"),
   prompt: $("prompt"), thinking: $("thinking"), thinkingSwitch: $("thinking-switch"),
+  search: $("search"), searchSwitch: $("search-switch"), privacy: $("privacy"),
   send: $("send"), stop: $("stop"), modelLine: $("model-line"), dialog: $("dialog"),
 };
 
@@ -192,6 +193,62 @@ const NOTES = {
   failed: "The answer was interrupted",
 };
 
+// The numbered web pages behind an answer, each once.
+function sourcesOf(steps) {
+  const sources = new Map();
+  for (const step of steps) {
+    for (const source of step.results ?? (step.url ? [step] : [])) sources.set(source.number, source);
+  }
+  return [...sources.values()];
+}
+
+function webLink(source) {
+  const address = webAddress(source.url);
+  const link = element(address ? "a" : "span", "", source.title || source.url);
+  if (address) {
+    link.href = address;
+    link.title = address;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
+  return link;
+}
+
+// A copied answer keeps the pages that its numbers refer to.
+function withSources(content, sources) {
+  const used = sources.filter(({ number }) => content.includes(`[${number}]`));
+  if (!used.length) return content;
+  return `${content}\n\n${used.map(({ number, url }) => `[${number}] ${url}`).join("\n")}`;
+}
+
+// One search, or one page that was opened.
+function stepView(step, running) {
+  const row = element("li");
+  if (step.tool === "search") {
+    const label = `${running ? "Searching for" : "Searched for"} "${step.query}"`;
+    if (step.results?.length) {
+      const details = element("details");
+      const list = element("ol");
+      for (const source of step.results) {
+        const item = element("li");
+        item.value = source.number;
+        item.append(webLink(source));
+        list.append(item);
+      }
+      details.append(element("summary", "", label), list);
+      row.append(details);
+    } else {
+      row.append(label);
+    }
+  } else if (step.tool === "read_page" && step.url) {
+    row.append(running ? "Reading " : "Read ", webLink(step));
+  } else {
+    row.append(step.refused ? `Did not open ${step.refused}` : "Tried a tool that does not exist");
+  }
+  if (step.problem && !step.refused) row.append(element("div", "problem", step.problem));
+  return row;
+}
+
 // One answer on the page. The same object shows a saved answer or a growing one.
 function answerView() {
   const root = element("div", "assistant");
@@ -199,17 +256,19 @@ function answerView() {
   const thinking = element("details", "thinking");
   const summary = element("summary", "", "Thinking");
   const thought = element("div");
+  const steps = element("ul", "steps");
   const text = element("div", "text");
   const foot = element("div", "answer-foot");
   thinking.append(summary, thought);
   thinking.hidden = true;
-  root.append(waiting, thinking, text, foot);
+  root.append(thinking, steps, waiting, text, foot);
+  const taken = [];
   let answer = "";
   let frame = 0;
 
   const draw = () => {
     frame = 0;
-    renderMarkdown(text, answer, false);
+    renderMarkdown(text, answer, false, sourcesOf(taken));
     scrollDown();
   };
 
@@ -217,6 +276,15 @@ function answerView() {
     root,
     wait(label) {
       waiting.textContent = label;
+    },
+    addStep(number, step, running) {
+      taken[number] = step;
+      const row = stepView(step, running);
+      if (steps.children[number]) steps.children[number].replaceWith(row);
+      else steps.append(row);
+      waiting.hidden = running;
+      waiting.textContent = "Reading what was found";
+      scrollDown();
     },
     addThinking(piece) {
       waiting.hidden = true;
@@ -240,12 +308,14 @@ function answerView() {
       thought.textContent = message.thinking;
       summary.textContent = "Show thinking";
       if (message.content) thinking.open = false;
-      renderMarkdown(text, message.content);
+      steps.replaceChildren(...message.steps.map((step) => stepView(step, false)));
+      const sources = sourcesOf(message.steps);
+      renderMarkdown(text, message.content, true, sources);
       foot.replaceChildren();
       if (message.content) {
         const button = element("button", "quiet", "Copy");
         button.type = "button";
-        button.addEventListener("click", () => copy(button, message.content));
+        button.addEventListener("click", () => copy(button, withSources(message.content, sources)));
         foot.append(button);
       }
       if (isLast) foot.append(retryButton());
@@ -293,6 +363,8 @@ function leaveAnswer() {
 
 async function openChat(id, keepScroll = false) {
   leaveAnswer();
+  // Searching is a choice for one chat, so another chat starts without it.
+  if (id !== currentId) setSearch(false);
   currentId = id;
   if (!keepScroll) showNotice("");
   if (!id) {
@@ -347,6 +419,7 @@ async function follow(id, method, path, body) {
       }
       if (event.type === "waiting") view.wait("Waiting for another answer to finish");
       if (event.type === "started") view.wait("Reading");
+      if (event.type === "step") view.addStep(event.number, event.step, event.running);
       if (event.type === "thinking") view.addThinking(event.text);
       if (event.type === "answer") view.addAnswer(event.text);
       if (event.type === "error") showNotice(event.text);
@@ -407,7 +480,9 @@ async function send() {
     }
     page.prompt.value = "";
     fitPrompt();
-    const ok = await follow(id, "POST", "messages", { content, thinking: page.thinking.checked });
+    const ok = await follow(id, "POST", "messages", {
+      content, thinking: page.thinking.checked, search: page.search.checked,
+    });
     if (!ok) {
       // Nothing was saved, so give the text back.
       if (!page.prompt.value) page.prompt.value = content;
@@ -437,7 +512,9 @@ async function retry() {
   const last = page.messages.lastElementChild;
   const wasAnswer = last?.classList.contains("assistant") || last?.classList.contains("answer-foot");
   if (wasAnswer) last.hidden = true;
-  const ok = await follow(id, "POST", "retry", { thinking: page.thinking.checked });
+  const ok = await follow(id, "POST", "retry", {
+    thinking: page.thinking.checked, search: page.search.checked,
+  });
   if (wasAnswer) ok ? last.remove() : (last.hidden = false);
 }
 
@@ -463,6 +540,14 @@ page.form.addEventListener("submit", (event) => {
 page.stop.addEventListener("click", () => attempt(() => api.stopAnswer(currentId)));
 page.thinking.addEventListener("change", () =>
   localStorage.setItem("thinking", page.thinking.checked));
+
+function setSearch(on) {
+  page.search.checked = on;
+  page.privacy.textContent = on
+    ? "Answers come from the model on this Mac. Search words go to DuckDuckGo."
+    : "Answers come from the model on this Mac. Nothing is sent to the internet.";
+}
+page.search.addEventListener("change", () => setSearch(page.search.checked));
 
 // Navigation
 
@@ -491,6 +576,8 @@ async function checkStatus() {
   const status = await api.status();
   page.modelLine.textContent = `Model: ${status.model}`;
   page.thinkingSwitch.hidden = !status.thinking;
+  page.searchSwitch.hidden = !status.search;
+  if (!status.search) setSearch(false);
   if (!page.thinking.dataset.set) {
     page.thinking.dataset.set = "1";
     const saved = localStorage.getItem("thinking");

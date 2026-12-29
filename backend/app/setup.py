@@ -7,10 +7,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .config import ENV_FILE, ROOT, load, read_env_file
 from .database import Database
-from .ollama import Ollama, OllamaError, can_think
+from .mcp.search import sandbox_problem, search_server
+from .mcp.tools import Browsing
+from .ollama import Ollama, OllamaError, can_think, can_use_tools
 
 GB = 1e9
 # macOS lets the GPU use about two thirds of the memory on small Macs.
@@ -193,6 +196,33 @@ async def try_model(settings, ollama: Ollama):
     print(f"  Thinking: {'available' if thinks else 'not available for this model'}")
 
 
+async def try_search(settings, ollama: Ollama):
+    """Check the web search. A problem here never stops the installation."""
+    if not settings.web_search:
+        print("  Web search: switched off in .env")
+        return
+    if not can_use_tools(await ollama.show(settings.model)):
+        print("  Web search: not available, because Ollama reports that this model cannot use tools")
+        return
+    problem = sandbox_problem(settings.database, urlsplit(settings.ollama_url).port or 80)
+    if problem:
+        write_env("WEB_SEARCH", "false")
+        print(f"  Web search: switched off, because its sandbox failed: {problem}")
+        return
+    server = search_server(settings)
+    browsing = Browsing(server, [], settings.context_length)
+    try:
+        for name, arguments in (("search", {"query": "Mac mini"}), ("read_page", {"page": "1"})):
+            step = browsing.describe(name, arguments)
+            await browsing.run(step)
+            if step.get("problem"):
+                print(f"  Web search: ready, but the test did not work now. {step['problem']}")
+                return
+        print("  Web search: works, inside its sandbox")
+    finally:
+        await server.close()
+
+
 async def main(keep: bool):
     settings = load()
     ollama = Ollama(settings.ollama_url)
@@ -209,6 +239,7 @@ async def main(keep: bool):
         settings = load()
         await try_model(settings, ollama)
         Database(settings.database)
+        await try_search(settings, ollama)
     except OllamaError as error:
         sys.exit(f"  {error}")
     finally:

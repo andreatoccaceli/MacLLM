@@ -20,6 +20,10 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def is_yes(value: str) -> bool:
+    return value.lower() in ("true", "yes", "1", "on")
+
+
 @dataclass(frozen=True)
 class Settings:
     model: str
@@ -29,6 +33,9 @@ class Settings:
     thinking_default: bool
     thinking_supported: str
     system_prompt: str
+    web_search: bool
+    search_region: str
+    search_command: str
     port: int
     data_dir: Path
 
@@ -46,9 +53,12 @@ def load(env_file: Path = ENV_FILE) -> Settings:
         context_length=int(values["CONTEXT_LENGTH"]),
         # Ollama reads a bare number as seconds only when it is not a string.
         keep_alive=int(keep_alive) if keep_alive.lstrip("-").isdigit() else keep_alive,
-        thinking_default=values["THINKING_DEFAULT"].lower() in ("true", "yes", "1", "on"),
+        thinking_default=is_yes(values["THINKING_DEFAULT"]),
         thinking_supported=values["THINKING_SUPPORTED"].lower(),
         system_prompt=values["SYSTEM_PROMPT"],
+        web_search=is_yes(values["WEB_SEARCH"]),
+        search_region=values["SEARCH_REGION"].lower(),
+        search_command=values.get("SEARCH_COMMAND", ""),
         port=int(values["PORT"]),
         data_dir=Path(values.get("DATA_DIR") or ROOT / "data"),
     )
