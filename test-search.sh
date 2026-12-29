@@ -4,4 +4,4 @@ set -u
 . "$(dirname "$0")/ssh/common.sh"
 cd "$DIR/backend" || exit 1
 [ -x .venv/bin/python ] || fail "Run ./install.sh first."
-exec .venv/bin/python -m app.try_search
+exec .venv/bin/python -m tests.try_search

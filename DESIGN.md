@@ -288,9 +288,9 @@ local-chat/
 │   │   ├── database.py      the only file with SQL
 │   │   ├── schema.sql
 │   │   ├── mcp/             client, search server and its sandbox, tools and rules
-│   │   ├── try_search.py    the questions of test-search.sh
 │   │   └── setup.py         model choice and the first test
 │   └── tests/               run against a stand-in for Ollama
+│       └── try_search.py    the questions of test-search.sh, for the real model
 ├── frontend/
 │   ├── index.html
 │   ├── css/style.css
